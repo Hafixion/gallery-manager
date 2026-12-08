@@ -121,7 +121,7 @@ fun HomeScreen(s: AppState, build: Int, onGrant: () -> Unit, onManage: () -> Uni
                             Text("Last live run $whenTxt: ${r.optInt("ok")} done, ${r.optInt("keep")} kept, ${r.optInt("fail")} failed, saved ${fmt(r.optLong("saved"))}" + (r.optString("note").let { if (it.isEmpty()) "" else " · $it" }), color = C.muted, fontSize = 13.sp)
                     }
                     Spacer(Modifier.height(10.dp))
-                    FilledTonalButton(onClick = onRunNow) { Text(if (s.live) "Run now (live)" else "Run dry run now") }
+                    FilledTonalButton(enabled = !s.working, onClick = onRunNow) { Text(if (s.working) "Running…" else if (s.live) "Run now (live)" else "Run dry run now") }
                 }
             }
             val testItems = list.filter { MediaScanner.isTest(it) }

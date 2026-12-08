@@ -65,6 +65,7 @@ class MainActivity : ComponentActivity() {
                     owner.lifecycle.addObserver(obs); onDispose { owner.lifecycle.removeObserver(obs) }
                 }
                 LaunchedEffect(s.media) { if (s.media) s.rescan() }
+                LaunchedEffect(Unit) { if (android.os.Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) }
 
                 fun runTest() {
                     val all = s.items?.filter { MediaScanner.isTest(it) } ?: return
@@ -114,7 +115,15 @@ class MainActivity : ComponentActivity() {
                                 onRunTest = ::runTest,
                                 onAuto = { on -> Prefs.setAuto(ctx, on); s.auto = on; Sched.apply(ctx); if (on && android.os.Build.VERSION.SDK_INT >= 33) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) },
                                 onLive = { on -> Prefs.setLive(ctx, on); s.live = on },
-                                onRunNow = { Sched.runNow(ctx); android.widget.Toast.makeText(ctx, "Started in background", android.widget.Toast.LENGTH_SHORT).show() })
+                                onRunNow = {
+                                    s.working = true; Sched.runNow(ctx)
+                                    thread {
+                                        val wm = androidx.work.WorkManager.getInstance(ctx)
+                                        Thread.sleep(500)
+                                        while (wm.getWorkInfosForUniqueWork("manual").get().any { !it.state.isFinished }) Thread.sleep(1000)
+                                        s.refreshLocal(); s.rescan(); s.working = false
+                                    }
+                                })
                             Tab.Library -> LibraryScreen(s)
                             Tab.Trash -> TrashScreen(s)
                             Tab.History -> HistoryScreen(s)

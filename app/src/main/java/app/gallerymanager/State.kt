@@ -23,6 +23,7 @@ class AppState(val ctx: Context) {
     var auto by mutableStateOf(Prefs.auto(ctx))
     var live by mutableStateOf(Prefs.live(ctx))
     var report by mutableStateOf<org.json.JSONObject?>(Prefs.report(ctx))
+    var working by mutableStateOf(false)
     var trash by mutableStateOf<List<Trash.Entry>>(emptyList())
 
     fun refreshLocal() { report = Prefs.report(ctx); history = History.all(ctx).sortedByDescending { it.t }; trash = Trash.list(ctx) }
