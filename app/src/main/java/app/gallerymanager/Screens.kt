@@ -86,13 +86,13 @@ fun HomeScreen(s: AppState, build: Int, onGrant: () -> Unit, onManage: () -> Uni
                     Text("Automatic runs are not switched on yet", color = C.muted, fontSize = 13.sp)
                 }
             }
-            val testItems = list.filter { it.path == MediaScanner.TEST_SCOPE && !it.isVideo }
+            val testItems = list.filter { MediaScanner.isTest(it) }
             if (testItems.isNotEmpty() || s.results.isNotEmpty()) {
                 item {
                     Panel {
                         Label("Test lab")
                         Spacer(Modifier.height(4.dp))
-                        Text(MediaScanner.TEST_SCOPE, color = C.muted, fontSize = 13.sp)
+                        Text("${MediaScanner.TEST_SCOPE} and ${MediaScanner.VIDEO_TEST_SCOPE}", color = C.muted, fontSize = 13.sp)
                         val done = s.results.filter { it.status == "ok" }
                         if (s.running || s.results.isNotEmpty()) {
                             Spacer(Modifier.height(10.dp))
@@ -106,7 +106,7 @@ fun HomeScreen(s: AppState, build: Int, onGrant: () -> Unit, onManage: () -> Uni
                         }
                         Spacer(Modifier.height(12.dp))
                         Button(enabled = !s.running && testItems.isNotEmpty(), onClick = onRunTest) {
-                            Text(if (s.running) "Running… ${s.results.size}/${testItems.size}" else "Run test (${testItems.size} photos)")
+                            Text(if (s.running) "Running… ${s.results.size}/${s.total}" else "Run test (${testItems.size} files)")
                         }
                     }
                 }
@@ -157,7 +157,7 @@ fun LibraryScreen(s: AppState) {
                         Text("${f.photos} photos · ${f.videos} videos", color = C.muted, fontSize = 13.sp)
                     }
                     if (f.path == MediaScanner.AUTO_SCOPE) { Pill("auto"); Spacer(Modifier.width(8.dp)) }
-                    if (f.path == MediaScanner.TEST_SCOPE) { Pill("test", C.amber); Spacer(Modifier.width(8.dp)) }
+                    if (f.path == MediaScanner.TEST_SCOPE || f.path == MediaScanner.VIDEO_TEST_SCOPE) { Pill("test", C.amber); Spacer(Modifier.width(8.dp)) }
                     Text(fmt(f.bytes), color = C.text, fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(Modifier.height(10.dp))

@@ -44,14 +44,14 @@ class MainActivity : ComponentActivity() {
                 val s = remember { AppState(ctx) }
                 var tab by remember { mutableStateOf(Tab.Home) }
                 val askMedia = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { s.media = hasMedia(ctx) }
-                val delLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { s.rescan() }
+                val delLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { thread { Trash.finishPending(ctx); s.rescan() } }
 
                 val owner = LocalLifecycleOwner.current
                 DisposableEffect(owner) {
                     val obs = LifecycleEventObserver { _, e ->
                         if (e == Lifecycle.Event.ON_RESUME) {
                             s.media = hasMedia(ctx); s.manage = android.provider.MediaStore.canManageMedia(ctx)
-                            thread { Trash.purge(ctx); s.update = Updater.latest()?.takeIf { it.build > myBuild }; s.refreshLocal() }
+                            thread { Trash.finishPending(ctx); Trash.purge(ctx); s.update = Updater.latest()?.takeIf { it.build > myBuild }; s.refreshLocal() }
                         }
                     }
                     owner.lifecycle.addObserver(obs); onDispose { owner.lifecycle.removeObserver(obs) }
@@ -59,20 +59,24 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(s.media) { if (s.media) s.rescan() }
 
                 fun runTest() {
-                    val testItems = s.items?.filter { it.path == MediaScanner.TEST_SCOPE && !it.isVideo } ?: return
-                    s.running = true; s.results.clear(); s.total = testItems.size
-                    val pool = Executors.newFixedThreadPool(3)
-                    testItems.forEach { it0 -> pool.execute {
-                        val res = PhotoCompressor.process(ctx, it0, trashOriginal = true)
-                        runOnUiThread {
-                            s.results.add(res)
-                            if (s.results.size == s.total) {
-                                s.running = false
-                                Trash.deleteRequest(ctx)?.let { delLauncher.launch(IntentSenderRequest.Builder(it).build()) } ?: s.rescan()
-                            }
+                    val all = s.items?.filter { MediaScanner.isTest(it) } ?: return
+                    val photos = all.filter { !it.isVideo }; val vids = all.filter { it.isVideo }
+                    s.running = true; s.results.clear(); s.total = photos.size + vids.size * VideoCompressor.Preset.values().size
+                    fun done(res: Result) = runOnUiThread {
+                        s.results.add(res)
+                        if (s.results.size == s.total) {
+                            s.running = false
+                            Trash.deleteRequest(ctx)?.let { delLauncher.launch(IntentSenderRequest.Builder(it).build()) } ?: s.rescan()
                         }
-                    } }
+                    }
+                    val pool = Executors.newFixedThreadPool(3)
+                    photos.forEach { it0 -> pool.execute { done(PhotoCompressor.process(ctx, it0, trashOriginal = true)) } }
                     pool.shutdown()
+                    if (vids.isNotEmpty()) thread {
+                        vids.forEach { v -> VideoCompressor.Preset.values().forEach { p ->
+                            done(VideoCompressor.process(ctx, v, p, trashOriginal = false, suffix = p.name.lowercase()))
+                        } }
+                    }
                 }
 
                 Scaffold(

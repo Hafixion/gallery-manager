@@ -70,6 +70,19 @@ object PhotoCompressor {
         return Triple(best, 78, scale)
     }
 
+    /** Copies camera EXIF (dates, GPS, lens...) from the original into [dst]; pixels are already rotated, so orientation = normal. */
+    fun copyExif(ctx: Context, orig: Uri, dst: File) {
+        try {
+            ctx.contentResolver.openInputStream(MediaStore.setRequireOriginal(orig))?.use { ins ->
+                val src = ExifInterface(ins)
+                val d = ExifInterface(dst)
+                for (t in EXIF_TAGS) src.getAttribute(t)?.let { d.setAttribute(t, it) }
+                d.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+                d.saveAttributes()
+            }
+        } catch (e: Exception) { /* keep the pixels even if the metadata copy fails */ }
+    }
+
     fun process(ctx: Context, item: Item, trashOriginal: Boolean): Result {
         val t0 = System.currentTimeMillis()
         fun r(status: String, note: String, nb: Long = 0, q: Int = 0, s: Float = 1f) =
@@ -77,7 +90,7 @@ object PhotoCompressor {
         if (item.isVideo) return r("skip", "video")
         if (item.mime != "image/jpeg") return r("skip", "not JPEG (${item.mime})")
         if (item.size <= CAP) return r("skip", "already under 2 MB")
-        if (isMotion(ctx, item.uri)) return r("skip", "motion photo (not handled yet)")
+        if (isMotion(ctx, item.uri)) return MotionPhoto.process(ctx, item, trashOriginal)
         val cr = ctx.contentResolver
         val tmp = File(ctx.cacheDir, "gm-${item.id}.webp")
         try {
@@ -97,17 +110,7 @@ object PhotoCompressor {
             if (bytes.size >= item.size) return r("keep", "no gain", bytes.size.toLong(), q, scale)
             tmp.writeBytes(bytes)
 
-            // metadata: copy the camera EXIF; pixels are already rotated, so orientation = normal
-            try {
-                val orig = MediaStore.setRequireOriginal(item.uri)
-                cr.openInputStream(orig)?.use { ins ->
-                    val src = ExifInterface(ins)
-                    val dst = ExifInterface(tmp)
-                    for (t in EXIF_TAGS) src.getAttribute(t)?.let { dst.setAttribute(t, it) }
-                    dst.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
-                    dst.saveAttributes()
-                }
-            } catch (e: Exception) { /* keep the pixels even if metadata copy fails; noted below */ }
+            copyExif(ctx, item.uri, tmp)
 
             val name = item.name.substringBeforeLast('.') + ".webp"
             val values = ContentValues().apply {
