@@ -135,7 +135,7 @@ class MainActivity : ComponentActivity() {
                             items(results.toList()) { x ->
                                 Panel { Column {
                                     Text(x.name, color = Color.White)
-                                    Text(if (x.status == "ok") "${fmt(x.oldBytes)} → ${fmt(x.newBytes)} · q${x.quality} · ${"%.2f".format(x.scale)}× · ${x.ms} ms"
+                                    Text(if (x.status == "ok") "${fmt(x.oldBytes)} → ${fmt(x.newBytes)} · q${x.quality} · ${"%.2f".format(x.scale)}× · ${x.ms} ms" + " · " + x.note
                                          else "${x.status}: ${x.note}", color = MUTED)
                                 } }
                             }

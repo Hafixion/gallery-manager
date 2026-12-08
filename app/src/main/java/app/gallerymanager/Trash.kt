@@ -24,7 +24,7 @@ object Trash {
             val trashed = cr.query(item.uri, arrayOf(MediaStore.MediaColumns.IS_TRASHED), android.os.Bundle().apply {
                 putInt("android:query-arg-match-trashed", 1) }, null)?.use { it.moveToFirst() && it.getInt(0) == 1 } ?: false
             if (n > 0 && trashed) return "original in system trash"
-        } catch (e: Exception) { /* fall through to app trash */ }
+        } catch (e: Exception) { android.util.Log.w("GMTrash", "system trash failed", e) }
 
         val f = File(dir(ctx), "${item.id}_${item.name}")
         try {
@@ -36,11 +36,11 @@ object Trash {
                 put("dateTaken", item.dateTaken); put("favorite", item.favorite)
                 put("deleteAfter", System.currentTimeMillis() + DAYS * 86400_000L)
             }.toString())
-            cr.delete(item.uri, null, null)
-            return "original in app trash (30 days)"
+            val d = cr.delete(item.uri, null, null)
+            return if (d > 0) "original in app trash (30 days)" else "copied to app trash but gallery delete removed $d rows"
         } catch (e: Exception) {
             f.delete()
-            return "original NOT removed (${e.javaClass.simpleName})"
+            android.util.Log.w("GMTrash", "app trash failed", e); return "original NOT removed (${e.javaClass.simpleName}: ${e.message})"
         }
     }
 
