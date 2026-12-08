@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
     <uses-permission android:name="android.permission.MANAGE_MEDIA" />
     <application
+        android:largeHeap="true"
         android:label="Gallery Manager"
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.GM">

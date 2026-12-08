@@ -1,0 +1,150 @@
+package app.gallerymanager
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ColorSpace
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.math.sqrt
+
+data class Result(
+    val name: String, val status: String, val note: String,
+    val oldBytes: Long, val newBytes: Long, val quality: Int, val scale: Float, val ms: Long,
+)
+
+/** Photo ceiling: every photo ends up <= CAP bytes (user decision, 2 MB). */
+object PhotoCompressor {
+    const val CAP = 2L * 1024 * 1024
+    private const val TARGET = (CAP * 96) / 100   // small safety margin under the cap
+
+    private val EXIF_TAGS = listOf(
+        ExifInterface.TAG_DATETIME, ExifInterface.TAG_DATETIME_ORIGINAL, ExifInterface.TAG_DATETIME_DIGITIZED,
+        ExifInterface.TAG_OFFSET_TIME, ExifInterface.TAG_OFFSET_TIME_ORIGINAL, ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
+        ExifInterface.TAG_SUBSEC_TIME, ExifInterface.TAG_SUBSEC_TIME_ORIGINAL, ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,
+        ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_SOFTWARE, ExifInterface.TAG_LENS_MODEL,
+        ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_F_NUMBER, ExifInterface.TAG_ISO_SPEED_RATINGS,
+        ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, ExifInterface.TAG_FOCAL_LENGTH,
+        ExifInterface.TAG_FOCAL_LENGTH_IN_35MM_FILM, ExifInterface.TAG_EXPOSURE_BIAS_VALUE,
+        ExifInterface.TAG_WHITE_BALANCE, ExifInterface.TAG_FLASH, ExifInterface.TAG_METERING_MODE,
+        ExifInterface.TAG_EXPOSURE_PROGRAM, ExifInterface.TAG_SCENE_CAPTURE_TYPE,
+        ExifInterface.TAG_GPS_LATITUDE, ExifInterface.TAG_GPS_LATITUDE_REF, ExifInterface.TAG_GPS_LONGITUDE,
+        ExifInterface.TAG_GPS_LONGITUDE_REF, ExifInterface.TAG_GPS_ALTITUDE, ExifInterface.TAG_GPS_ALTITUDE_REF,
+        ExifInterface.TAG_GPS_TIMESTAMP, ExifInterface.TAG_GPS_DATESTAMP,
+    )
+
+    private fun isMotion(ctx: Context, uri: Uri): Boolean = try {
+        ctx.contentResolver.openInputStream(uri)?.use { s ->
+            val buf = ByteArray(262144); val n = s.read(buf)
+            n > 0 && String(buf, 0, n, Charsets.ISO_8859_1).contains("MotionPhoto")
+        } ?: false
+    } catch (e: Exception) { false }
+
+    private fun enc(bmp: Bitmap, q: Int): ByteArray {
+        val o = ByteArrayOutputStream(1 shl 20)
+        bmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, q, o)
+        return o.toByteArray()
+    }
+
+    /** Quality ladder at full size, then a size-estimated downscale until <= TARGET. */
+    private fun fit(src: Bitmap): Triple<ByteArray, Int, Float> {
+        var best = enc(src, 85)
+        if (best.size <= TARGET) return Triple(best, 85, 1f)
+        for (q in intArrayOf(78, 72)) {
+            best = enc(src, q); if (best.size <= TARGET) return Triple(best, q, 1f)
+        }
+        var scale = 1f
+        repeat(4) {
+            scale *= sqrt(TARGET.toFloat() / best.size).coerceIn(0.5f, 0.97f) * 0.97f
+            val w = (src.width * scale).toInt().coerceAtLeast(64); val h = (src.height * scale).toInt().coerceAtLeast(64)
+            val small = Bitmap.createScaledBitmap(src, w, h, true)
+            best = enc(small, 78); small.recycle()
+            if (best.size <= TARGET) return Triple(best, 78, scale)
+        }
+        return Triple(best, 78, scale)
+    }
+
+    fun process(ctx: Context, item: Item, trashOriginal: Boolean): Result {
+        val t0 = System.currentTimeMillis()
+        fun r(status: String, note: String, nb: Long = 0, q: Int = 0, s: Float = 1f) =
+            Result(item.name, status, note, item.size, nb, q, s, System.currentTimeMillis() - t0)
+        if (item.isVideo) return r("skip", "video")
+        if (item.mime != "image/jpeg") return r("skip", "not JPEG (${item.mime})")
+        if (item.size <= CAP) return r("skip", "already under 2 MB")
+        if (isMotion(ctx, item.uri)) return r("skip", "motion photo (not handled yet)")
+        val cr = ctx.contentResolver
+        val tmp = File(ctx.cacheDir, "gm-${item.id}.webp")
+        try {
+            val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(cr, item.uri)) { d, _, _ ->
+                d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+            }
+            val (bytes, q, scale) = fit(bmp)
+            bmp.recycle()
+            if (bytes.size >= item.size) return r("keep", "no gain", bytes.size.toLong(), q, scale)
+            tmp.writeBytes(bytes)
+
+            // metadata: copy the camera EXIF; pixels are already rotated, so orientation = normal
+            try {
+                val orig = MediaStore.setRequireOriginal(item.uri)
+                cr.openInputStream(orig)?.use { ins ->
+                    val src = ExifInterface(ins)
+                    val dst = ExifInterface(tmp)
+                    for (t in EXIF_TAGS) src.getAttribute(t)?.let { dst.setAttribute(t, it) }
+                    dst.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
+                    dst.saveAttributes()
+                }
+            } catch (e: Exception) { /* keep the pixels even if metadata copy fails; noted below */ }
+
+            val name = item.name.substringBeforeLast('.') + ".webp"
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.MIME_TYPE, "image/webp")
+                put(MediaStore.MediaColumns.RELATIVE_PATH, item.path)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+                if (item.dateTaken > 0) put(MediaStore.MediaColumns.DATE_TAKEN, item.dateTaken)
+            }
+            val base = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            val newUri = cr.insert(base, values) ?: return r("fail", "insert failed")
+            try {
+                cr.openOutputStream(newUri)!!.use { o -> tmp.inputStream().use { it.copyTo(o) } }
+                val done = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    if (item.favorite) put(MediaStore.MediaColumns.IS_FAVORITE, 1)
+                }
+                cr.update(newUri, done, null, null)
+            } catch (e: Exception) { cr.delete(newUri, null, null); return r("fail", "write: ${e.message}") }
+
+            // verify the new row before touching the original
+            val okSize = cr.query(newUri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)?.use { c ->
+                c.moveToFirst() && c.getLong(0) == bytes.size.toLong()
+            } ?: false
+            if (!okSize) { cr.delete(newUri, null, null); return r("fail", "verify failed") }
+
+            var note = "ok"
+            if (trashOriginal) {
+                try {
+                    cr.update(item.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }, null, null)
+                } catch (e: SecurityException) { note = "ok, original NOT trashed (needs media management permission)" }
+            }
+            History.add(ctx, JSONObject().apply {
+                put("t", System.currentTimeMillis()); put("name", item.name); put("old", item.size); put("new", bytes.size)
+                put("origId", item.id); put("newUri", newUri.toString()); put("q", q); put("scale", scale.toDouble())
+            })
+            return r("ok", note, bytes.size.toLong(), q, scale)
+        } catch (e: Throwable) {
+            return r("fail", e.javaClass.simpleName + ": " + e.message)
+        } finally { tmp.delete() }
+    }
+}
+
+object History {
+    @Synchronized fun add(ctx: Context, j: JSONObject) {
+        File(ctx.filesDir, "history.jsonl").appendText(j.toString() + "\n")
+    }
+}

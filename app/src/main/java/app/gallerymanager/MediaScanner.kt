@@ -14,6 +14,9 @@ data class Item(
 data class FolderStat(val path: String, val photos: Int, val videos: Int, val bytes: Long)
 
 object MediaScanner {
+    const val AUTO_SCOPE = "DCIM/Camera/"   // automatic work only here (user decision)
+    const val TEST_SCOPE = "Pictures/GM-Test/"
+
     /** Folders never touched (same exclusions as the overnight run). */
     private val EXCLUDED = listOf("whatsapp", ".thumbnails", ".trash")
 

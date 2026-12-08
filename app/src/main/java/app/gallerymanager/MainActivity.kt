@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
 private val MUTED = Color(0xFF8B94A5)
@@ -53,6 +54,9 @@ class MainActivity : ComponentActivity() {
                 val askMedia = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
                     media = hasMedia(ctx)
                 }
+                val results = remember { mutableStateListOf<Result>() }
+                var running by remember { mutableStateOf(false) }
+                val rescan = { thread { items = MediaScanner.scan(ctx) } }
                 val owner = LocalLifecycleOwner.current
                 DisposableEffect(owner) {
                     val obs = LifecycleEventObserver { _, e ->
@@ -106,7 +110,35 @@ class MainActivity : ComponentActivity() {
                         Spacer(Modifier.height(8.dp))
                         Text("$big photos are over 2 MB", color = MUTED)
                         Spacer(Modifier.height(12.dp))
+                        val testItems = list.filter { it.path == MediaScanner.TEST_SCOPE && !it.isVideo }
+                        if (testItems.isNotEmpty() || results.isNotEmpty()) {
+                            Panel { Column {
+                                Text("Test scope: ${MediaScanner.TEST_SCOPE}", color = Color.White)
+                                val done = results.filter { it.status == "ok" }
+                                Text("${done.size} compressed · " + fmt(done.sumOf { it.oldBytes }) + " → " + fmt(done.sumOf { it.newBytes }) +
+                                    (if (done.isNotEmpty()) " · avg ${done.sumOf { it.ms } / done.size} ms" else ""), color = MUTED)
+                                Spacer(Modifier.height(8.dp))
+                                Button(enabled = !running && testItems.isNotEmpty(), onClick = {
+                                    running = true; results.clear()
+                                    val pool = Executors.newFixedThreadPool(3)
+                                    val total = testItems.size
+                                    testItems.forEach { it0 -> pool.execute {
+                                        val res = PhotoCompressor.process(ctx, it0, trashOriginal = true)
+                                        runOnUiThread { results.add(res); if (results.size == total) { running = false; rescan() } }
+                                    } }
+                                    pool.shutdown()
+                                }) { Text(if (running) "Running… ${results.size}/${testItems.size}" else "Run test (${testItems.size} photos)") }
+                            } }
+                            Spacer(Modifier.height(12.dp))
+                        }
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(results.toList()) { x ->
+                                Panel { Column {
+                                    Text(x.name, color = Color.White)
+                                    Text(if (x.status == "ok") "${fmt(x.oldBytes)} → ${fmt(x.newBytes)} · q${x.quality} · ${"%.2f".format(x.scale)}× · ${x.ms} ms"
+                                         else "${x.status}: ${x.note}", color = MUTED)
+                                } }
+                            }
                             items(MediaScanner.folders(list)) { f ->
                                 Panel { Row(verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
