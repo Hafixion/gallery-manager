@@ -54,9 +54,12 @@ class MainActivity : ComponentActivity() {
                 val askMedia = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
                     media = hasMedia(ctx)
                 }
+                val delLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { rescan2.value() }
+                val rescan2 = remember { mutableStateOf({}) }
                 val results = remember { mutableStateListOf<Result>() }
                 var running by remember { mutableStateOf(false) }
                 val rescan = { thread { items = MediaScanner.scan(ctx) } }
+                rescan2.value = rescan
                 val owner = LocalLifecycleOwner.current
                 DisposableEffect(owner) {
                     val obs = LifecycleEventObserver { _, e ->
@@ -124,7 +127,7 @@ class MainActivity : ComponentActivity() {
                                     val total = testItems.size
                                     testItems.forEach { it0 -> pool.execute {
                                         val res = PhotoCompressor.process(ctx, it0, trashOriginal = true)
-                                        runOnUiThread { results.add(res); if (results.size == total) { running = false; rescan() } }
+                                        runOnUiThread { results.add(res); if (results.size == total) { running = false; Trash.deleteRequest(ctx)?.let { delLauncher.launch(androidx.activity.result.IntentSenderRequest.Builder(it).build()) } ?: rescan() } }
                                     } }
                                     pool.shutdown()
                                 }) { Text(if (running) "Running… ${results.size}/${testItems.size}" else "Run test (${testItems.size} photos)") }

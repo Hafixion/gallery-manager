@@ -16,16 +16,16 @@ object Trash {
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "trash").apply { mkdirs() }
 
-    /** Returns a short note saying where the original went. */
+    /** Originals waiting for the batch delete request (copied to app trash already). */
+    val pending = java.util.Collections.synchronizedList(mutableListOf<android.net.Uri>())
+
+    /**
+     * Copies the original into app trash (size-checked) and queues it for deletion. Android forbids direct delete of
+     * files owned by other apps (RecoverableSecurityException); with Media management access the batch
+     * MediaStore.createDeleteRequest runs without a prompt, so the caller launches [deleteRequest] once per batch.
+     */
     fun discard(ctx: Context, item: Item): String {
         val cr = ctx.contentResolver
-        try {
-            val n = cr.update(item.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }, null, null)
-            val trashed = cr.query(item.uri, arrayOf(MediaStore.MediaColumns.IS_TRASHED), android.os.Bundle().apply {
-                putInt("android:query-arg-match-trashed", 1) }, null)?.use { it.moveToFirst() && it.getInt(0) == 1 } ?: false
-            if (n > 0 && trashed) return "original in system trash"
-        } catch (e: Exception) { android.util.Log.w("GMTrash", "system trash failed", e) }
-
         val f = File(dir(ctx), "${item.id}_${item.name}")
         try {
             val src = cr.openInputStream(MediaStore.setRequireOriginal(item.uri)) ?: return "original NOT removed (cannot read)"
@@ -36,12 +36,20 @@ object Trash {
                 put("dateTaken", item.dateTaken); put("favorite", item.favorite)
                 put("deleteAfter", System.currentTimeMillis() + DAYS * 86400_000L)
             }.toString())
-            val d = cr.delete(item.uri, null, null)
-            return if (d > 0) "original in app trash (30 days)" else "copied to app trash but gallery delete removed $d rows"
+            pending.add(item.uri)
+            return "copied to app trash, delete queued"
         } catch (e: Exception) {
             f.delete()
-            android.util.Log.w("GMTrash", "app trash failed", e); return "original NOT removed (${e.javaClass.simpleName}: ${e.message})"
+            android.util.Log.w("GMTrash", "app trash failed", e)
+            return "original NOT removed (${e.javaClass.simpleName}: ${e.message})"
         }
+    }
+
+    /** One batch delete request for everything queued; null if nothing queued. */
+    fun deleteRequest(ctx: Context): android.content.IntentSender? {
+        val l = synchronized(pending) { pending.toList().also { pending.clear() } }
+        if (l.isEmpty()) return null
+        return MediaStore.createDeleteRequest(ctx.contentResolver, l).intentSender
     }
 
     /** Deletes app-trash entries older than 30 days. */
