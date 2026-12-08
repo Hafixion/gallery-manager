@@ -20,8 +20,11 @@ class AppState(val ctx: Context) {
     var running by mutableStateOf(false)
     var total by mutableStateOf(0)
     var history by mutableStateOf<List<Hist>>(emptyList())
+    var auto by mutableStateOf(Prefs.auto(ctx))
+    var live by mutableStateOf(Prefs.live(ctx))
+    var report by mutableStateOf<org.json.JSONObject?>(Prefs.report(ctx))
     var trash by mutableStateOf<List<Trash.Entry>>(emptyList())
 
-    fun refreshLocal() { history = History.all(ctx).sortedByDescending { it.t }; trash = Trash.list(ctx) }
+    fun refreshLocal() { report = Prefs.report(ctx); history = History.all(ctx).sortedByDescending { it.t }; trash = Trash.list(ctx) }
     fun rescan() { thread { items = MediaScanner.scan(ctx); refreshLocal() } }
 }

@@ -64,7 +64,7 @@ object Trash {
 
     /** One batch delete request for every queued original that still exists; null if nothing to do. */
     fun deleteRequest(ctx: Context): android.content.IntentSender? {
-        val uris = pending(ctx).map { Uri.parse(it.orig) }.filter { exists(ctx, it) }
+        val uris = pending(ctx).map { Uri.parse(it.orig) }.filter { exists(ctx, it) }.take(200)   // keep each request small
         if (uris.isEmpty()) { finishPending(ctx); return null }
         return MediaStore.createDeleteRequest(ctx.contentResolver, uris).intentSender
     }

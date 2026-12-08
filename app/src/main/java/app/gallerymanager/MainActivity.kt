@@ -42,16 +42,24 @@ class MainActivity : ComponentActivity() {
             GmTheme {
                 val ctx = LocalContext.current
                 val s = remember { AppState(ctx) }
+                val delLauncher2 = remember { mutableStateOf<androidx.activity.result.ActivityResultLauncher<IntentSenderRequest>?>(null) }
                 var tab by remember { mutableStateOf(Tab.Home) }
                 val askMedia = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { s.media = hasMedia(ctx) }
-                val delLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { thread { Trash.finishPending(ctx); s.rescan() } }
+                val delLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+                    thread {
+                        Trash.finishPending(ctx); s.rescan()
+                        if (res.resultCode == RESULT_OK && Trash.pending(ctx).isNotEmpty()) Trash.deleteRequest(ctx)?.let { runOnUiThread { delLauncher2.value?.launch(IntentSenderRequest.Builder(it).build()) } }
+                    }
+                }
 
+                delLauncher2.value = delLauncher
+                val askNotif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
                 val owner = LocalLifecycleOwner.current
                 DisposableEffect(owner) {
                     val obs = LifecycleEventObserver { _, e ->
                         if (e == Lifecycle.Event.ON_RESUME) {
                             s.media = hasMedia(ctx); s.manage = android.provider.MediaStore.canManageMedia(ctx)
-                            thread { Trash.finishPending(ctx); Trash.purge(ctx); s.update = Updater.latest()?.takeIf { it.build > myBuild }; s.refreshLocal() }
+                            thread { Trash.finishPending(ctx); Trash.purge(ctx); if (!s.running && s.manage && Trash.pending(ctx).isNotEmpty()) Trash.deleteRequest(ctx)?.let { runOnUiThread { delLauncher.launch(IntentSenderRequest.Builder(it).build()) } }; s.update = Updater.latest()?.takeIf { it.build > myBuild }; s.refreshLocal() }
                         }
                     }
                     owner.lifecycle.addObserver(obs); onDispose { owner.lifecycle.removeObserver(obs) }
@@ -103,7 +111,10 @@ class MainActivity : ComponentActivity() {
                                 onGrant = { askMedia.launch(arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.ACCESS_MEDIA_LOCATION)) },
                                 onManage = { startActivity(Intent(Settings.ACTION_REQUEST_MANAGE_MEDIA, Uri.parse("package:" + ctx.packageName))) },
                                 onUpdate = { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it.apkUrl))) },
-                                onRunTest = ::runTest)
+                                onRunTest = ::runTest,
+                                onAuto = { on -> Prefs.setAuto(ctx, on); s.auto = on; Sched.apply(ctx); if (on && android.os.Build.VERSION.SDK_INT >= 33) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                onLive = { on -> Prefs.setLive(ctx, on); s.live = on },
+                                onRunNow = { Sched.runNow(ctx); android.widget.Toast.makeText(ctx, "Started in background", android.widget.Toast.LENGTH_SHORT).show() })
                             Tab.Library -> LibraryScreen(s)
                             Tab.Trash -> TrashScreen(s)
                             Tab.History -> HistoryScreen(s)

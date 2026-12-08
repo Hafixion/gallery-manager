@@ -32,7 +32,15 @@ private fun Title(text: String, sub: String? = null) {
 }
 
 @Composable
-fun HomeScreen(s: AppState, build: Int, onGrant: () -> Unit, onManage: () -> Unit, onUpdate: (Update) -> Unit, onRunTest: () -> Unit) {
+fun HomeScreen(s: AppState, build: Int, onGrant: () -> Unit, onManage: () -> Unit, onUpdate: (Update) -> Unit, onRunTest: () -> Unit, onAuto: (Boolean) -> Unit, onLive: (Boolean) -> Unit, onRunNow: () -> Unit) {
+    var confirmLive by remember { mutableStateOf(false) }
+    if (confirmLive) AlertDialog(
+        onDismissRequest = { confirmLive = false },
+        title = { Text("Switch to live mode?") },
+        text = { Text("Runs will replace files in DCIM/Camera with compressed ones. Originals are kept in the app trash for 30 days.") },
+        confirmButton = { TextButton(onClick = { confirmLive = false; onLive(true) }) { Text("Go live") } },
+        dismissButton = { TextButton(onClick = { confirmLive = false }) { Text("Cancel") } },
+    )
     val list = s.items
     val saved = s.history.sumOf { it.old - it.new }
     val camera = list?.filter { it.path == MediaScanner.AUTO_SCOPE && !it.isVideo && it.size > PhotoCompressor.CAP } ?: emptyList()
@@ -83,7 +91,37 @@ fun HomeScreen(s: AppState, build: Int, onGrant: () -> Unit, onManage: () -> Uni
                     Text("${camera.size} photos over 2 MB", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = C.text)
                     Text("${fmt(waitingBytes)} now, roughly ${fmt((waitingBytes * 0.8).toLong())} could be saved", color = C.muted, fontSize = 13.sp)
                     Spacer(Modifier.height(6.dp))
-                    Text("Automatic runs are not switched on yet", color = C.muted, fontSize = 13.sp)
+                }
+            }
+            item {
+                Panel {
+                    Label("Automatic (DCIM/Camera only)")
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Nightly run", color = C.text, fontSize = 15.sp)
+                            Text("About 02:00, while charging", color = C.muted, fontSize = 12.sp)
+                        }
+                        Switch(checked = s.auto, onCheckedChange = onAuto)
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (s.live) "Live mode" else "Dry run (changes nothing)", color = C.text, fontSize = 15.sp)
+                            Text(if (s.live) "Replaces files, originals kept 30 days" else "Only measures and reports", color = C.muted, fontSize = 12.sp)
+                        }
+                        Switch(checked = s.live, onCheckedChange = { if (it) confirmLive = true else onLive(false) })
+                    }
+                    s.report?.let { r ->
+                        Spacer(Modifier.height(10.dp))
+                        val whenTxt = SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(Date(r.optLong("t")))
+                        if (!r.optBoolean("live"))
+                            Text("Last dry run $whenTxt: ${r.optInt("photos")} photos + ${r.optInt("videos")} videos to do (${r.optInt("videoAlreadySmall")} videos already small), about ${fmt(r.optLong("estSaved"))} could be saved", color = C.muted, fontSize = 13.sp)
+                        else
+                            Text("Last live run $whenTxt: ${r.optInt("ok")} done, ${r.optInt("keep")} kept, ${r.optInt("fail")} failed, saved ${fmt(r.optLong("saved"))}" + (r.optString("note").let { if (it.isEmpty()) "" else " · $it" }), color = C.muted, fontSize = 13.sp)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    FilledTonalButton(onClick = onRunNow) { Text(if (s.live) "Run now (live)" else "Run dry run now") }
                 }
             }
             val testItems = list.filter { MediaScanner.isTest(it) }
