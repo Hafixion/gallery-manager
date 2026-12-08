@@ -1,0 +1,7 @@
+.keys/
+build/
+.gradle/
+local.properties
+*.apk
+IDEA.md
+PLAN.md
