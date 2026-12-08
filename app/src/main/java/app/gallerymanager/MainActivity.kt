@@ -54,12 +54,12 @@ class MainActivity : ComponentActivity() {
                 val askMedia = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
                     media = hasMedia(ctx)
                 }
+                val rescan2 = remember { mutableStateOf({ }) }
                 val delLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { rescan2.value() }
-                val rescan2 = remember { mutableStateOf({}) }
                 val results = remember { mutableStateListOf<Result>() }
                 var running by remember { mutableStateOf(false) }
                 val rescan = { thread { items = MediaScanner.scan(ctx) } }
-                rescan2.value = rescan
+                rescan2.value = { rescan(); Unit }
                 val owner = LocalLifecycleOwner.current
                 DisposableEffect(owner) {
                     val obs = LifecycleEventObserver { _, e ->
