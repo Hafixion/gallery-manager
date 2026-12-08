@@ -121,8 +121,9 @@ object PhotoCompressor {
             } catch (e: Exception) { cr.delete(newUri, null, null); return r("fail", "write: ${e.message}") }
 
             // verify the new row before touching the original
-            val okSize = cr.query(newUri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)?.use { c ->
-                c.moveToFirst() && c.getLong(0) == bytes.size.toLong()
+            val finalSize = tmp.length()
+            val okSize = finalSize <= CAP && cr.query(newUri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)?.use { c ->
+                c.moveToFirst() && c.getLong(0) == finalSize
             } ?: false
             if (!okSize) { cr.delete(newUri, null, null); return r("fail", "verify failed") }
 
@@ -133,10 +134,10 @@ object PhotoCompressor {
                 } catch (e: SecurityException) { note = "ok, original NOT trashed (needs media management permission)" }
             }
             History.add(ctx, JSONObject().apply {
-                put("t", System.currentTimeMillis()); put("name", item.name); put("old", item.size); put("new", bytes.size)
+                put("t", System.currentTimeMillis()); put("name", item.name); put("old", item.size); put("new", finalSize)
                 put("origId", item.id); put("newUri", newUri.toString()); put("q", q); put("scale", scale.toDouble())
             })
-            return r("ok", note, bytes.size.toLong(), q, scale)
+            return r("ok", note, finalSize, q, scale)
         } catch (e: Throwable) {
             return r("fail", e.javaClass.simpleName + ": " + e.message)
         } finally { tmp.delete() }
