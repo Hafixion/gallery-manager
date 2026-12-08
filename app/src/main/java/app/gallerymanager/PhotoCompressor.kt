@@ -21,6 +21,7 @@ data class Result(
 /** Photo ceiling: every photo ends up <= CAP bytes (user decision, 2 MB). */
 object PhotoCompressor {
     const val CAP = 2L * 1024 * 1024
+    const val MAX_EDGE = 3000                 // user decision: long edge capped at 3000 px, quality 85
     private const val TARGET = (CAP * 96) / 100   // small safety margin under the cap
 
     private val EXIF_TAGS = listOf(
@@ -80,11 +81,18 @@ object PhotoCompressor {
         val cr = ctx.contentResolver
         val tmp = File(ctx.cacheDir, "gm-${item.id}.webp")
         try {
-            val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(cr, item.uri)) { d, _, _ ->
+            var pre = 1f
+            val bmp = ImageDecoder.decodeBitmap(ImageDecoder.createSource(cr, item.uri)) { d, info, _ ->
                 d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 d.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+                val edge = maxOf(info.size.width, info.size.height)
+                if (edge > MAX_EDGE) {
+                    pre = MAX_EDGE.toFloat() / edge
+                    d.setTargetSize((info.size.width * pre).toInt(), (info.size.height * pre).toInt())
+                }
             }
-            val (bytes, q, scale) = fit(bmp)
+            val (bytes, q, scale0) = fit(bmp)
+            val scale = scale0 * pre
             bmp.recycle()
             if (bytes.size >= item.size) return r("keep", "no gain", bytes.size.toLong(), q, scale)
             tmp.writeBytes(bytes)
