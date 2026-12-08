@@ -70,7 +70,7 @@ object VideoCompressor {
             try {
                 val enc = DefaultEncoderFactory.Builder(ctx).setRequestedVideoEncoderSettings(
                     VideoEncoderSettings.Builder().setBitrate(bitrate)
-                        .setBitrateMode(MediaCodecInfo.EncodeCapabilities.BITRATE_MODE_VBR).build()
+                        .setBitrateMode(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR).build()
                 ).setEnableFallback(true).build()
                 val t = Transformer.Builder(ctx).setVideoMimeType(MimeTypes.VIDEO_H265).setEncoderFactory(enc)
                     .addListener(object : Transformer.Listener {
