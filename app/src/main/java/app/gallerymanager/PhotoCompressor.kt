@@ -136,11 +136,7 @@ object PhotoCompressor {
             if (!okSize) { cr.delete(newUri, null, null); return r("fail", "verify failed") }
 
             var note = "ok"
-            if (trashOriginal) {
-                try {
-                    cr.update(item.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, 1) }, null, null)
-                } catch (e: SecurityException) { note = "ok, original NOT trashed (needs media management permission)" }
-            }
+            if (trashOriginal) note = "ok · " + Trash.discard(ctx, item)
             History.add(ctx, JSONObject().apply {
                 put("t", System.currentTimeMillis()); put("name", item.name); put("old", item.size); put("new", finalSize)
                 put("origId", item.id); put("newUri", newUri.toString()); put("q", q); put("scale", scale.toDouble())
