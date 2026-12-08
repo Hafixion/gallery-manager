@@ -63,4 +63,43 @@ object Trash {
         }
         return n
     }
+
+    data class Entry(
+        val file: File, val meta: File, val name: String, val path: String, val mime: String, val size: Long,
+        val dateTaken: Long, val favorite: Boolean, val deleteAfter: Long, val origId: Long,
+    ) { val daysLeft: Int get() = maxOf(0, ((deleteAfter - System.currentTimeMillis()) / 86400_000L).toInt()) }
+
+    fun list(ctx: Context): List<Entry> = (dir(ctx).listFiles { x -> x.name.endsWith(".json") } ?: emptyArray()).mapNotNull { m ->
+        try {
+            val j = JSONObject(m.readText()); val f = File(m.path.removeSuffix(".json"))
+            if (!f.exists()) return@mapNotNull null
+            Entry(f, m, j.getString("name"), j.getString("path"), j.getString("mime"), j.getLong("size"),
+                j.optLong("dateTaken"), j.optBoolean("favorite"), j.optLong("deleteAfter"), m.name.substringBefore('_').toLongOrNull() ?: -1)
+        } catch (e: Exception) { null }
+    }.sortedByDescending { it.deleteAfter }
+
+    /** Puts the original back (same folder, date, favorite) and removes the compressed copy made from it. */
+    fun restore(ctx: Context, e: Entry): Boolean {
+        val cr = ctx.contentResolver
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, e.name)
+                put(MediaStore.MediaColumns.MIME_TYPE, e.mime)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, e.path)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+                if (e.dateTaken > 0) put(MediaStore.MediaColumns.DATE_TAKEN, e.dateTaken)
+            }
+            val uri = cr.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values) ?: return false
+            cr.openOutputStream(uri)!!.use { o -> e.file.inputStream().use { it.copyTo(o) } }
+            cr.update(uri, ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0); if (e.favorite) put(MediaStore.MediaColumns.IS_FAVORITE, 1)
+            }, null, null)
+            val ok = cr.query(uri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)?.use { it.moveToFirst() && it.getLong(0) == e.size } ?: false
+            if (!ok) { cr.delete(uri, null, null); return false }
+            History.all(ctx).lastOrNull { it.origId == e.origId }?.let { try { cr.delete(android.net.Uri.parse(it.newUri), null, null) } catch (x: Exception) {} }
+            e.file.delete(); e.meta.delete(); true
+        } catch (x: Exception) { false }
+    }
+
+    fun emptyAll(ctx: Context) { list(ctx).forEach { it.file.delete(); it.meta.delete() } }
 }

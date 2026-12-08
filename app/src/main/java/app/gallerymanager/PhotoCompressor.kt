@@ -148,7 +148,16 @@ object PhotoCompressor {
     }
 }
 
+data class Hist(val t: Long, val name: String, val old: Long, val new: Long, val origId: Long, val newUri: String)
+
 object History {
+    fun all(ctx: Context): List<Hist> = try {
+        File(ctx.filesDir, "history.jsonl").readLines().mapNotNull { l ->
+            try { JSONObject(l).let { Hist(it.getLong("t"), it.getString("name"), it.getLong("old"), it.getLong("new"), it.getLong("origId"), it.getString("newUri")) } }
+            catch (e: Exception) { null }
+        }
+    } catch (e: Exception) { emptyList() }
+
     @Synchronized fun add(ctx: Context, j: JSONObject) {
         File(ctx.filesDir, "history.jsonl").appendText(j.toString() + "\n")
     }
