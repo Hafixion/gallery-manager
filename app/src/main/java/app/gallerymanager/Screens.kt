@@ -67,6 +67,16 @@ fun HomeScreen(s: AppState, build: Int, onGrant: () -> Unit, onManage: () -> Uni
                 Text("${s.history.size} photos compressed", color = C.muted)
             }
         }
+        item {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            var status by remember { mutableStateOf(Backup.status(ctx)) }
+            LaunchedEffect(Unit) { while (true) { status = Backup.status(ctx); kotlinx.coroutines.delay(2000) } }
+            Panel {
+                Label("Backup", C.mint)
+                Text(status, color = C.text)
+                if (Backup.config(ctx) != null) TextButton(onClick = { Backup.schedule(ctx) }) { Text("Back up now") }
+            }
+        }
         if (!s.media || !s.manage) item {
             Panel {
                 Label("Setup", C.amber)

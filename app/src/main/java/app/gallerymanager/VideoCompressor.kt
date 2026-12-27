@@ -137,6 +137,7 @@ object VideoCompressor {
             if (tmp.length() >= item.size * 9 / 10) return r("keep", "no gain", tmp.length())
 
             val name = if (suffix != null) item.name.substringBeforeLast('.') + "_$suffix.mp4" else item.name
+            if (item.dateTaken > 0) setMp4Date(tmp, item.dateTaken / 1000)
             val newUri = MediaWriter.insert(ctx, item, name, "video/mp4", tmp, video = true) ?: return r("fail", "write/verify failed")
             var note = "ok"
             if (suffix == null) {
@@ -175,8 +176,18 @@ object MediaWriter {
             }, null, null)
             val ok = cr.query(uri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null)?.use { it.moveToFirst() && it.getLong(0) == file.length() } ?: false
             if (!ok) { cr.delete(uri, null, null); return null }
+            if (item.dateTaken > 0) keepDate(ctx, uri, item.dateTaken)
             return uri
         } catch (e: Exception) { try { cr.delete(uri, null, null) } catch (x: Exception) {}; return null }
+    }
+
+    /** Keeps the file's modified time at the original date; a rescan would otherwise date it today. */
+    fun keepDate(ctx: Context, uri: Uri, millis: Long) {
+        try {
+            ctx.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use {
+                if (it.moveToFirst()) File(it.getString(0)).setLastModified(millis)
+            }
+        } catch (e: Exception) { android.util.Log.w("GM", "keepDate failed", e) }
     }
 
     fun displayName(ctx: Context, uri: Uri): String? =

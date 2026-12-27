@@ -138,6 +138,8 @@ object PhotoCompressor {
             } ?: false
             if (!okSize) { cr.delete(newUri, null, null); return r("fail", "verify failed") }
 
+            if (item.dateTaken > 0) MediaWriter.keepDate(ctx, newUri, item.dateTaken)
+
             var note = "ok"
             if (trashOriginal) note = "ok · " + Trash.discard(ctx, item)
             History.add(ctx, JSONObject().apply {

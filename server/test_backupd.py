@@ -1,0 +1,49 @@
+"""run: python3 server/test_backupd.py"""
+import hashlib, json, os, tempfile, threading, time, urllib.request, zipfile
+from http.server import ThreadingHTTPServer
+
+d = tempfile.mkdtemp()
+os.environ.update(GB_MOUNT=d, GB_CONF=d, GB_TEST="1")
+import backupd as b
+
+open(d + "/token", "w").write("t")
+srv = ThreadingHTTPServer(("127.0.0.1", 0), b.H)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+
+def call(method, path, data=None, headers={}):
+    r = urllib.request.Request(f"http://127.0.0.1:{srv.server_port}{path}", data, {"X-Token": "t", **headers}, method=method)
+    try:
+        return 200, json.load(urllib.request.urlopen(r))
+    except urllib.error.HTTPError as e:
+        return e.code, json.load(e)
+
+
+now = time.time()
+data = os.urandom(3000)
+h = hashlib.sha256(data).hexdigest()
+old = now - 90 * 86400
+item = {"sha": h, "path": "DCIM/Camera/a.mp4", "taken": old}
+meta = {"X-Meta": json.dumps(item).encode().hex()}
+assert call("POST", "/scan", json.dumps({"items": [item]}).encode())[1]["need"] == [h]
+assert call("PUT", "/file/" + h, data[:1000], {**meta, "X-Offset": "0"})[0] == 422  # truncated content rejected
+assert call("PUT", "/file/" + h, data, {**meta, "X-Offset": "5"})[0] == 409
+assert call("PUT", "/file/" + h, data, {**meta, "X-Offset": "0"})[0] == 200
+b.close_months()
+e = b.load()["files"][h]
+assert e["zip"] and zipfile.ZipFile(os.path.join(b.ROOT, e["zip"])).read(e["stored"]) == data
+assert not any(f for _, _, fs in os.walk(b.ROOT + "/current") for f in fs)
+# deletion: silent at first, warns near expiry, copy kept
+assert b.scan([], now)["alerts"] == []
+assert b.scan([], now + 28 * 86400)["alerts"][0]["id"] == "expiring"
+assert os.path.exists(os.path.join(b.ROOT, e["zip"]))
+# returns, then visible trash
+b.scan([item], now)
+assert b.load()["files"][h]["state"] == "ok"
+assert b.scan([{**item, "trashed": True, "expires": now + 86400}], now)["alerts"][0]["id"] == "expiring"
+# compression swap is not a deletion
+b.scan([item], now)
+b.scan([{"sha": "f" * 64, "path": "DCIM/Camera/a.webp"}], now)
+assert b.load()["files"][h]["state"] == "replaced"
+assert call("GET", "/", headers={"X-Token": "no"})[0] == 401
+print("all passed")

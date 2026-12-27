@@ -72,9 +72,11 @@ class AutoWorker(private val ctx: Context, params: WorkerParameters) : Coroutine
         try { setForeground(getForegroundInfo()) } catch (e: Exception) { /* run without if refused */ }
         Trash.finishPending(ctx)
         val now = System.currentTimeMillis()
+        // With backup set up, nothing is compressed until the PC has confirmed a copy of it.
+        val safe = if (Backup.config(ctx) != null) Backup.confirmed(ctx) else null
         val seen = seen()
         val todo = MediaScanner.scan(ctx).filter {
-            it.path == MediaScanner.AUTO_SCOPE && "${it.id}:${it.size}" !in seen &&
+            it.path == MediaScanner.AUTO_SCOPE && (safe == null || "${it.id}:${it.size}" in safe) && "${it.id}:${it.size}" !in seen &&
                 (it.dateTaken == 0L || now - it.dateTaken > 2 * 3600_000L) &&
                 (if (it.isVideo) it.mime.equals("video/mp4", true) && it.durationMs > 0 else it.mime == "image/jpeg" && it.size > PhotoCompressor.CAP)
         }

@@ -5,3 +5,4 @@ local.properties
 *.apk
 IDEA.md
 PLAN.md
+__pycache__/

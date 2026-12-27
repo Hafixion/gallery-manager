@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
                     }
                     owner.lifecycle.addObserver(obs); onDispose { owner.lifecycle.removeObserver(obs) }
                 }
-                LaunchedEffect(s.media) { if (s.media) s.rescan() }
+                LaunchedEffect(s.media) { if (s.media) { s.rescan(); if (Backup.config(ctx) != null) Backup.schedule(ctx) } }
                 LaunchedEffect(Unit) { if (android.os.Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) askNotif.launch(Manifest.permission.POST_NOTIFICATIONS) }
 
                 fun runTest() {
