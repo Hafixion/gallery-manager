@@ -11,6 +11,7 @@ TEST = os.environ.get("GB_TEST") == "1"
 CAP = 2_000_000
 BIN_DAYS, WARN_DAYS = 30, 3
 LOCK = threading.RLock()
+ACTIVE = set()  # hashes being uploaded right now
 
 
 def mounted():
@@ -233,6 +234,19 @@ class H(BaseHTTPRequestHandler):
             self.reply(404, {})
 
     def do_PUT(self):
+        key = self.path
+        with LOCK:
+            busy = key in ACTIVE
+            ACTIVE.add(key)
+        if busy:
+            self.close_connection = True
+            return self.reply(423, {"error": "already uploading"})
+        try:
+            self.put()
+        finally:
+            ACTIVE.discard(key)
+
+    def put(self):
         if not self.ok():
             return
         p = self.part()

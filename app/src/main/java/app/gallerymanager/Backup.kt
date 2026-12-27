@@ -131,7 +131,14 @@ object Backup {
         return cm.allNetworks.any { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
     }
 
+    private val busy = java.util.concurrent.atomic.AtomicBoolean()
+
     fun run(ctx: Context, stopped: () -> Boolean, progress: (String) -> Unit) {
+        if (!busy.compareAndSet(false, true)) return
+        try { pass(ctx, stopped, progress) } finally { busy.set(false) }
+    }
+
+    private fun pass(ctx: Context, stopped: () -> Boolean, progress: (String) -> Unit) {
         val cfg = config(ctx) ?: return
         val token = cfg.getString("token")
         val urls = cfg.getJSONArray("urls").let { a -> (0 until a.length()).map { a.getString(it) } }
