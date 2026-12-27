@@ -58,8 +58,9 @@ object Backup {
 
     private fun inventory(ctx: Context): List<Entry> {
         val out = ArrayList<Entry>()
-        val c = MediaStore.MediaColumns
-        val cols = arrayOf(c._ID, c.RELATIVE_PATH, c.DISPLAY_NAME, c.SIZE, c.DATE_MODIFIED, c.DATE_TAKEN, c.IS_FAVORITE, c.IS_TRASHED, c.DATE_EXPIRES)
+        val cols = arrayOf(
+            MediaStore.MediaColumns._ID, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED, MediaStore.MediaColumns.DATE_TAKEN, MediaStore.MediaColumns.IS_FAVORITE, MediaStore.MediaColumns.IS_TRASHED, MediaStore.MediaColumns.DATE_EXPIRES,
+        )
         val args = Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_INCLUDE) }
         for (base in listOf(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.EXTERNAL_CONTENT_URI)) {
             val cur = ctx.contentResolver.query(base, cols, args, null) ?: throw IllegalStateException("media query failed")
