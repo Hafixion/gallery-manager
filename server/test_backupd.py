@@ -46,4 +46,19 @@ b.scan([item], now)
 b.scan([{"sha": "f" * 64, "path": "DCIM/Camera/a.webp"}], now)
 assert b.load()["files"][h]["state"] == "replaced"
 assert call("GET", "/", headers={"X-Token": "no"})[0] == 401
+# videos are compressed, both loose and zipped, keeping their date
+import subprocess
+subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=size=640x360:rate=30", "-t", "2",
+                "-c:v", "libx264", "-qp", "0", d + "/v.mp4"], check=True)
+for name, taken in (("z.mp4", old), ("l.mp4", now)):
+    v = open(d + "/v.mp4", "rb").read() + name.encode()
+    vh = hashlib.sha256(v).hexdigest()
+    part = d + "/part"
+    open(part, "wb").write(v)
+    b.store(part, {"sha": vh, "path": "DCIM/Camera/" + name, "taken": taken})
+    b.close_months()
+    b.squeeze_videos()
+    e = b.load()["files"][vh]
+    stored = zipfile.ZipFile(os.path.join(b.ROOT, e["zip"])).read(e["stored"]) if e["zip"] else open(os.path.join(b.ROOT, e["stored"]), "rb").read()
+    assert bool(e["zip"]) == (name == "z.mp4") and len(stored) < len(v) and hashlib.sha256(stored).hexdigest() == e["stored_sha"]
 print("all passed")

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Gallery backup receiver. One-way: nothing the phone does ever deletes a backup copy."""
-import datetime, hashlib, hmac, io, json, os, re, shutil, sys, threading, time, zipfile
+import datetime, hashlib, hmac, io, json, os, re, shutil, subprocess, sys, tempfile, threading, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MOUNT = os.environ.get("GB_MOUNT", "/media/shehab/Phone Sync")
@@ -190,6 +190,106 @@ def close_months(now=None):
                 os.remove(src)
 
 
+def duration(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                       capture_output=True, text=True)
+    return float(r.stdout.strip() or 0)
+
+
+def encode(src, dst):
+    """The usual video settings: x265 CRF 28, at most 1080p30, AAC 96k. True only if smaller and complete."""
+    vf = ("scale='if(gt(iw,ih),min(iw,1920),-2)':'if(gt(iw,ih),-2,min(ih,1920))':flags=lanczos,"
+          "fps='min(source_fps,30)'")
+    r = subprocess.run(["nice", "-n", "15", "ffmpeg", "-y", "-loglevel", "error", "-i", src, "-map", "0:v:0",
+                        "-map", "0:a:0?", "-vf", vf, "-c:v", "libx265", "-preset", "medium", "-crf", "28",
+                        "-x265-params", "log-level=error", "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "96k",
+                        "-map_metadata", "0", "-movflags", "+faststart", dst], stdin=subprocess.DEVNULL)
+    return (r.returncode == 0 and 0 < os.path.getsize(dst) < os.path.getsize(src)
+            and abs(duration(dst) - duration(src)) <= 0.5)
+
+
+def squeeze_videos():
+    """Compress backed-up videos one group (a month's zip, or one loose file) at a time."""
+    files = load()["files"]
+    groups = {}
+    for s, e in files.items():
+        if not e.get("v") and e["path"].lower().endswith(".mp4"):
+            groups.setdefault(e["zip"] or "loose:" + s, []).append(s)
+    for group, keys in groups.items():
+        if not mounted():
+            return
+        with tempfile.TemporaryDirectory(dir=CONF) as tmp:
+            done = {}
+            for s in keys:
+                e = files[s]
+                src, dst = os.path.join(tmp, s + ".src.mp4"), os.path.join(tmp, s + ".mp4")
+                try:
+                    if e["zip"]:
+                        with zipfile.ZipFile(os.path.join(ROOT, e["zip"])) as z, open(src, "wb") as f:
+                            shutil.copyfileobj(z.open(e["stored"]), f)
+                    else:
+                        shutil.copyfile(os.path.join(ROOT, e["stored"]), src)
+                    done[s] = dst if encode(src, dst) else None
+                    if os.path.exists(src):
+                        os.remove(src)
+                except Exception as ex:
+                    print("video failed", e["path"], ex, file=sys.stderr)
+            swap(done)
+
+
+def swap(done):
+    """Put encoded videos in place of the stored ones; None means keep the original."""
+    with LOCK:
+        m = load()
+        new = {s: p for s, p in done.items() if p}
+        zipped = {}
+        for s, p in new.items():
+            e = m["files"][s]
+            if e["zip"]:
+                zipped.setdefault(e["zip"], {})[e["stored"]] = p
+            else:
+                dst = os.path.join(ROOT, e["stored"])
+                shutil.copyfile(p, dst + ".tmp")
+                if sha(dst + ".tmp") != sha(p):
+                    raise RuntimeError("copy verify failed " + dst)
+                os.replace(dst + ".tmp", dst)
+                os.utime(dst, (e["taken"], e["taken"]))
+        for rel, repl in zipped.items():
+            zp = os.path.join(ROOT, rel)
+            with zipfile.ZipFile(zp) as old, zipfile.ZipFile(zp + ".tmp", "w", zipfile.ZIP_STORED) as z:
+                want = {}
+                for info in old.infolist():
+                    name = info.filename
+                    data = open(repl[name], "rb").read() if name in repl else old.read(name)
+                    z.writestr(zipfile.ZipInfo(name, info.date_time), data)
+                    want[name] = hashlib.sha256(data).hexdigest()
+            with zipfile.ZipFile(zp + ".tmp") as z:
+                if any(hashlib.sha256(z.read(n)).hexdigest() != h for n, h in want.items()):
+                    raise RuntimeError("zip verify failed " + rel)
+            os.replace(zp + ".tmp", zp)
+        for s in done:
+            e = m["files"][s]
+            e["v"] = 1
+            if s in new:
+                e.update(stored_sha=sha(new[s]), size=os.path.getsize(new[s]))
+        save(m)
+
+
+WAKE = threading.Event()
+
+
+def worker():
+    while True:
+        WAKE.wait(3600)
+        WAKE.clear()
+        try:
+            if mounted() and os.path.isdir(ROOT):
+                close_months()
+                squeeze_videos()
+        except Exception as ex:
+            print("worker failed", ex, file=sys.stderr)
+
+
 class H(BaseHTTPRequestHandler):
     def reply(self, code, obj):
         b = json.dumps(obj).encode()
@@ -229,7 +329,7 @@ class H(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if self.path == "/scan":
             self.reply(200, scan(body["items"]))
-            threading.Thread(target=close_months, daemon=True).start()
+            WAKE.set()
         else:
             self.reply(404, {})
 
@@ -278,4 +378,6 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    WAKE.set()
+    threading.Thread(target=worker, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
