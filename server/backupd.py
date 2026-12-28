@@ -196,15 +196,25 @@ def duration(path):
     return float(r.stdout.strip() or 0)
 
 
+def codec(path):
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name",
+                        "-of", "csv=p=0", path], capture_output=True, text=True, check=True)
+    return r.stdout.strip()
+
+
 def encode(src, dst):
-    """The usual video settings: x265 CRF 28, at most 1080p30, AAC 96k. True only if smaller and complete."""
+    """HEVC on the GPU, at most 1080p30, AAC 96k. True only if smaller and complete.
+    Already-HEVC files are left alone; an ffmpeg failure raises so the file is retried, not marked done."""
+    if codec(src) == "hevc":
+        return False
     vf = ("scale='if(gt(iw,ih),min(iw,1920),-2)':'if(gt(iw,ih),-2,min(ih,1920))':flags=lanczos,"
           "fps='min(source_fps,30)'")
-    r = subprocess.run(["nice", "-n", "15", "ffmpeg", "-y", "-loglevel", "error", "-i", src, "-map", "0:v:0",
-                        "-map", "0:a:0?", "-vf", vf, "-c:v", "libx265", "-preset", "medium", "-crf", "28",
-                        "-x265-params", "log-level=error", "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "96k",
-                        "-map_metadata", "0", "-movflags", "+faststart", dst], stdin=subprocess.DEVNULL)
-    return (r.returncode == 0 and 0 < os.path.getsize(dst) < os.path.getsize(src)
+    subprocess.run(["nice", "-n", "15", "ffmpeg", "-y", "-loglevel", "error", "-hwaccel", "cuda", "-i", src,
+                    "-map", "0:v:0", "-map", "0:a:0?", "-vf", vf, "-c:v", "hevc_nvenc", "-preset", "p6",
+                    "-tune", "hq", "-rc", "vbr", "-cq", "32", "-b:v", "0", "-pix_fmt", "yuv420p",
+                    "-tag:v", "hvc1", "-c:a", "aac", "-b:a", "96k", "-map_metadata", "0",
+                    "-movflags", "+faststart", dst], stdin=subprocess.DEVNULL, check=True)
+    return (0 < os.path.getsize(dst) < os.path.getsize(src)
             and abs(duration(dst) - duration(src)) <= 0.5)
 
 
