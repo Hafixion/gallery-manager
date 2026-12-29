@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
  */
 object Backup {
     private val SCOPE = listOf(
-        "DCIM/Camera/", "DCIM/Screenshots/", "DCIM/Snapchat/", "Pictures/Instagram/", "Pictures/WhatsApp/", "Movies/WhatsApp/",
+        "DCIM/Camera/", "DCIM/Screenshots/", "DCIM/Snapchat/", "Pictures/Instagram/", "Pictures/WhatsApp/", "Movies/WhatsApp/", "Download/",
     )
 
     fun config(ctx: Context): JSONObject? = try {
@@ -49,6 +49,20 @@ object Backup {
             PeriodicWorkRequestBuilder<BackupWorker>(1, TimeUnit.HOURS).setConstraints(net).build())
         wm.enqueueUniqueWork("backup-now", ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<BackupWorker>().setConstraints(net).build())
+        watch(ctx, ExistingWorkPolicy.KEEP)
+    }
+
+    /** Runs a backup shortly after a photo or video appears. The trigger fires once, so each run re-arms it. */
+    fun watch(ctx: Context, policy: ExistingWorkPolicy) {
+        val c = Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED)
+            .addContentUriTrigger(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true)
+            .addContentUriTrigger(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
+            // Longer than the "still being written" cut-off in inventory().
+            .setTriggerContentUpdateDelay(150, TimeUnit.SECONDS)
+            .setTriggerContentMaxDelay(10, TimeUnit.MINUTES)
+            .build()
+        WorkManager.getInstance(ctx).enqueueUniqueWork("backup-new", policy,
+            OneTimeWorkRequestBuilder<BackupWorker>().setConstraints(c).addTag("watch").build())
     }
 
     private class Entry(
@@ -208,6 +222,14 @@ class BackupWorker(private val ctx: Context, params: WorkerParameters) : Corouti
             } catch (e: Exception) { /* run without if refused */ }
             else nm.notify(9, note(t))
         }
+        if ("watch" in tags) Backup.watch(ctx, ExistingWorkPolicy.APPEND_OR_REPLACE)
         Result.success()
+    }
+}
+
+/** Re-arms the schedule after an app update; WorkManager itself restores it after a reboot. */
+class UpdatedReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: android.content.Intent) {
+        if (intent.action == android.content.Intent.ACTION_MY_PACKAGE_REPLACED && Backup.config(ctx) != null) Backup.schedule(ctx)
     }
 }
